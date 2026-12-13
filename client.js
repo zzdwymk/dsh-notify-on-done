@@ -7,12 +7,16 @@ window.__ModuleLoader__.load({
     /** Locale namespace for this bundle's visible text. */
     const NS = 'dsh-notify-on-done';
     const DICTS = {
-      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable' },
-      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用' },
+      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable', nativeShown: 'System notification shown' },
+      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用', nativeShown: '系统通知已显示' },
     };
     const listeners = new Set();
     const seen = new Set();
     const sessionNames = new Map();
+    const healthListeners = new Set();
+    let health = { connection: 'connecting', native: 'unknown' };
+    const setHealth = next => { health = { ...health, ...next }; for (const listener of healthListeners) listener(health); };
+    let requestTest = () => {};
 
     // BEGIN pure attention observer
     /** Read only actual answerable carriers; historical review cards are not requests. */
@@ -85,7 +89,7 @@ window.__ModuleLoader__.load({
 
     const noticeId = notice => notice.type === 'attention' ? 'attention:' + notice.requestKey : 'completion:' + notice.sessionId + ':' + notice.seq;
     function noticeText(notice, tr) {
-      const status = tr(notice.type === 'attention' ? notice.kind : 'body');
+      const status = tr(notice.type === 'test' ? 'test' : notice.type === 'attention' ? notice.kind : 'body');
       return notice.nativeUnavailable ? status + ' · ' + tr('unavailable') : status;
     }
 
@@ -99,6 +103,8 @@ window.__ModuleLoader__.load({
       '.dsh-nod-text{margin:0;color:var(--dsw-alias-label-secondary,#a8b0be);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.dsh-nod-close{flex:0 0 auto;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#a8b0be);cursor:pointer;font-size:15px;line-height:1;padding:2px 4px;border-radius:6px;}',
       '.dsh-nod-close:hover{background:var(--dsw-alias-bg-layer-2,rgba(255,255,255,.08));color:var(--dsw-alias-label-primary,#eef0f4);}',
+      '.dsh-nod-test{border:0;border-radius:6px;padding:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font:inherit;}',
+      '.dsh-nod-test:hover{background:var(--dsw-alias-bg-layer-2);}',
       '@keyframes dsh-nod-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}',
     ].join('');
 
@@ -184,7 +190,7 @@ window.__ModuleLoader__.load({
             return;
           }
           // Schedule before updating state so even newly evicted items can be cleaned up.
-          timers.current.set(item.id, setTimeout(() => remove(item.id), item.attention ? 10000 : HOLD_MS));
+          timers.current.set(item.id, setTimeout(() => remove(item.id), item.attention || completion.type === 'test' ? 10000 : HOLD_MS));
           setToasts((cur) => {
             const merged = [...cur, item];
             const evicted = merged.slice(0, Math.max(0, merged.length - MAX_TOASTS));
@@ -222,6 +228,18 @@ window.__ModuleLoader__.load({
       ));
     }
 
+    function TestButton({ t }) {
+      const [state, update] = React.useState(health);
+      React.useEffect(() => { healthListeners.add(update); update(health); return () => healthListeners.delete(update); }, []);
+      const label = t('testButton') + ' v1.0.1 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : state.native === 'shown' ? ' · ' + t('nativeShown') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
+      const detail = state.lastTitle ? label + ' · ' + state.lastTitle : label;
+      return h(React.Fragment, null, h('style', null, CSS), h('button', {
+        type: 'button', className: 'dsh-nod-test', title: detail, 'aria-label': detail, disabled: state.connection !== 'connected',
+        onClick: () => requestTest(),
+      }, h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true },
+        h('path', { d: 'M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3zM10 20h4' }))));
+    }
+
     return {
       inject: ['slots', 'locale', 'uiSession'],
       apply(ctx) {
@@ -232,6 +250,9 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'dsh-notify-on-done', order: 60, locale: NS,
         }, NotifyOverlay));
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action', id: 'dsh-notify-on-done-test', order: 60, locale: NS,
+        }, TestButton));
 
         ctx.effect(() => {
           const controller = new AbortController();
@@ -247,15 +268,22 @@ window.__ModuleLoader__.load({
               settings = { ...settings, ...completion.settings };
               // Observe pending requests only after the Host's real config arrives.
               if (!settings.attention) { stopAttention(); stopAttention = () => {}; watchingAttention = false; }
-              else if (!watchingAttention) startAttention();
+              else if (!watchingAttention) {
+                try { startAttention(); }
+                catch (error) { watchingAttention = false; setHealth({ attention: 'failed' }); console.warn('[notify-on-done] Attention observer failed', error); }
+              }
               return;
             }
-            if (completion.type !== 'completion' && completion.type !== 'attention') return;
+            if (!['completion', 'attention', 'test'].includes(completion.type)) return;
             if (completion.type === 'attention' && !settings.attention) return;
             // A timed question can outlive a model turn; never label that
             // Session completed while it still has a genuinely answerable request.
-            if (completion.type === 'completion' && isActionable(ctx.uiSession.pendingInteractions.getSnapshot().get(completion.sessionId))) return;
-            completion = { ...completion, sessionTitle: completion.sessionTitle || sessionNames.get(completion.sessionId) || completion.sessionId };
+            if (completion.type === 'completion') {
+              try { if (isActionable(ctx.uiSession.pendingInteractions.getSnapshot().get(completion.sessionId))) return; }
+              catch (error) { console.warn('[notify-on-done] Pending-state check failed', error); }
+            }
+            completion = { ...completion, sessionTitle: completion.type === 'test' ? tr('title') : completion.sessionTitle || sessionNames.get(completion.sessionId) || completion.sessionId };
+            setHealth({ lastTitle: completion.sessionTitle });
             const key = noticeId(completion);
             if (seen.has(key)) return;
             seen.add(key);
@@ -269,12 +297,15 @@ window.__ModuleLoader__.load({
                   icon: new URL('/local-notify-on-done/icon.png', window.location.href).href,
                   tag: key, silent: !completion.sound,
                 });
+                setHealth({ native: 'submitted' });
                 notifications.add(notification);
                 noticesById.set(key, notification);
+                notification.onshow = () => setHealth({ native: 'shown' });
                 notification.onclose = () => { notifications.delete(notification); if (noticesById.get(key) === notification) noticesById.delete(key); };
                 let reportedFailure = false;
                 notification.onerror = () => {
                   if (reportedFailure || controller.signal.aborted || noticesById.get(key) !== notification) return;
+                  setHealth({ native: 'failed' });
                   reportedFailure = true;
                   console.warn('[notify-on-done] Native notification failed');
                   for (const listener of listeners) listener({ ...completion, nativeUnavailable: true, updateOnly: true });
@@ -285,6 +316,7 @@ window.__ModuleLoader__.load({
                 nativeTimers.add(timer);
               } catch (error) {
                 nativeUnavailable = true;
+                setHealth({ native: 'failed' });
                 console.warn('[notify-on-done] Native notification unavailable', error);
               }
             }
@@ -305,45 +337,41 @@ window.__ModuleLoader__.load({
           const pause = () => new Promise(resolve => {
             if (controller.signal.aborted) { resolve(); return; }
             const stop = () => { clearTimeout(timer); controller.signal.removeEventListener('abort', stop); resolve(); };
-            const timer = setTimeout(stop, 2000);
+            const timer = setTimeout(stop, 1000);
             controller.signal.addEventListener('abort', stop, { once: true });
           });
           const following = (async () => {
-            // Desktop's owned renderer permits notifications. Never prompt an
-            // ordinary browser automatically, and never retry a permission denial.
-            if (window.location.protocol === 'dsh-app:' && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-              await Notification.requestPermission().catch(() => {});
-            }
+            // Permissions NEVER block completion delivery or in-app notifications.
+            let generation, cursor;
             while (!controller.signal.aborted) {
               try {
-                const response = await fetch('/local-notify-on-done/events', {
-                  credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+                const url = new URL('/local-notify-on-done/events', window.location.href);
+                if (generation !== undefined) { url.searchParams.set('generation', generation); url.searchParams.set('cursor', cursor); }
+                const response = await fetch(url.href, {
+                  credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
                 });
-                if (!response.ok || !response.body) throw new Error('Completion feed unavailable: ' + response.status);
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let pending = '';
-                try {
-                  for (;;) {
-                    const chunk = await reader.read();
-                    if (chunk.done) break;
-                    pending += decoder.decode(chunk.value, { stream: true });
-                    if (pending.length > 65536) throw new Error('Completion frame exceeds limit');
-                    let newline;
-                    while ((newline = pending.indexOf('\n')) >= 0) {
-                      const line = pending.slice(0, newline).trim();
-                      pending = pending.slice(newline + 1);
-                      if (line) deliver(JSON.parse(line));
-                    }
-                  }
-                } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+                if (!response.ok) throw new Error('Completion feed unavailable: ' + response.status);
+                const batch = await response.json();
+                if (batch.type !== 'batch' || typeof batch.generation !== 'string' || !Number.isSafeInteger(batch.cursor) || !Array.isArray(batch.notices)) throw new Error('Invalid notification batch');
+                deliver({ type: 'ready', settings: batch.settings });
+                for (const notice of batch.notices) deliver(notice);
+                generation = batch.generation; cursor = batch.cursor;
+                setHealth({ connection: 'connected' });
               } catch (error) {
-                if (!controller.signal.aborted) console.warn('[notify-on-done] Completion feed reconnecting', error);
+                if (!controller.signal.aborted) { setHealth({ connection: 'disconnected' }); console.warn('[notify-on-done] Completion feed retrying', error); }
               }
               await pause();
             }
           })();
+          requestTest = async () => {
+            if (health.connection !== 'connected') return;
+            try {
+              const response = await fetch('/local-notify-on-done/test', { method: 'POST', credentials: 'same-origin', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+              if (!response.ok) throw new Error('Test request failed: ' + response.status);
+            } catch (error) { setHealth({ connection: 'disconnected' }); console.warn('[notify-on-done] Self-test request failed', error); }
+          };
           return async () => {
+            requestTest = () => {};
             stopAttention();
             controller.abort();
             for (const timer of nativeTimers) clearTimeout(timer);

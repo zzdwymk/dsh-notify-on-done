@@ -43,6 +43,8 @@ git clone https://github.com/zzdwymk/dsh-notify-on-done.git
 
 本仓库是 DSH bundle，不能作为独立网站或 Node.js 程序运行。安装后保留目录；本地目录安装可能链接到源文件。
 
+更新现有安装时，先更新仓库文件。为避免宿主和界面脚本版本不一致，建议在后台任务结束后完整退出 DSH，再重新打开；仅关闭窗口可能只是最小化到托盘。悬停侧栏底部铃铛，确认显示 `v1.0.1`。开发时不要仅凭“插件已启用”或 slot 已注册判断界面已加载最新代码。
+
 `package.json` 中的 `private: true` 仅用于防止误发布到 npm，不妨碍 GitHub 分享或本地 bundle 安装。
 
 ## 配置
@@ -71,12 +73,15 @@ attention: true
 
 取消、错误、输出上限、工具调用结尾、空轮次和子代理完成不会触发完成提醒。会话仍有真正可操作的确认请求时，不显示完成提示。
 
+如果插件在回复已写入、但本轮尚未结束时重载，新的正常结束事件会从该轮的已保存日志恢复最后一条回复，避免因内存缓存清空而漏报。恢复仅在收到新的正常结束事件时进行，读取上限为 4096 条记录，严格限定到该结束事件之前；不会扫描并补弹历史完成轮次。
+
 **待操作提醒**观察 DSH 已发布的有效审批、提问和计划确认卡片，并延迟 500ms 再检查，过滤快速失效的请求。普通回复中的“要继续吗？”不等同于可操作确认卡片；插件不会用关键词猜测。
 
 注意：
 
 - “本轮回复结束”不等于“长期目标或所有后台任务都完成”。
-- 通知流只处理在线的新完成记录，不补弹断线、刷新或重载期间的完成记录。
+- 首次连接只建立当前位置，不补弹历史完成记录；之后每秒使用短请求读取新提醒，断线自动重试并按游标恢复最近的未读提醒。
+- 内存缓冲最多保留 128 条、2 分钟内的提醒。长时间离线、宿主重载或缓冲溢出仍可能丢提醒。
 - 重载后仍可操作的确认请求可能重新提醒；去重状态只保存在当前客户端运行中。
 - 多个客户端窗口可能各自提醒；没有跨窗口全局去重。
 - 系统通知受 Windows 通知设置、勿扰模式和权限影响；普通浏览器不会自动弹出权限请求。
@@ -86,12 +91,16 @@ attention: true
 
 ## 开发与测试
 
+侧栏底部新增铃铛形 **测试通知** 按钮，悬停可看到“连接中 / 连接正常 / 连接失败，正在重试”。连接正常时点击，会经过同一宿主通知接口发出明确标注“非任务完成”的测试，不调用模型、不创建会话、不改变审批状态。
+
+系统权限不会阻塞通知接口或应用内提示；待确认观察器启动失败也不会中断完成提醒。系统通知仍受操作系统设置影响。
+
 ```bash
 npm run check
 npm test
 ```
 
-测试覆盖完成状态过滤、同轮最新回复、子代理过滤、通知流访问控制及清理、会话标题、真实待操作状态、历史卡片过滤、去重和观察器清理。
+测试覆盖完成状态过滤、同轮最新回复、子代理过滤、通知接口访问控制、会话标题、真实待操作状态、历史卡片过滤、去重、观察器清理，以及经过真实 HTTP/gzip 的短请求和断线游标恢复。
 
 这些是逻辑与宿主资源测试，**不是 Windows 通知画面或音效的端到端测试**。修改通知行为后仍需在真实 DSH 桌面窗口验证。
 
@@ -118,6 +127,6 @@ Tested with **DSH 0.3.0-rc.1 on Windows Desktop**. Download/clone this repositor
 
 Configuration: `systemToast`, `inAppToast`, `sound`, `attention` (all default to `true`). Development tests require Node.js 22+ and no dependencies: `npm run check` and `npm test`.
 
-Only clean completed tool-free text replies notify as completed. Cancelled, failed, truncated, empty and subagent turns are excluded. Attention notices require genuinely actionable DSH cards, not prose that merely asks a question. No historical completion replay, cross-window deduplication or click-to-open-Session feature is implemented. Reconnect/reload can miss completions; actionable requests may notify again after reload. A completed reply does not prove an entire long-running task is finished.
+Only clean completed tool-free text replies notify as completed. Cancelled, failed, truncated, empty and subagent turns are excluded. Attention notices require genuinely actionable DSH cards, not prose that merely asks a question. Initial connection establishes a baseline; finite one-second requests retry and recover recent unread notifications by cursor. The in-memory buffer holds up to 128 notices for two minutes; long disconnects, Host reloads or overflow can still miss notifications. The sidebar bell tests the actual notification route and reports connection status without model calls or authority changes. No cross-window deduplication or click-to-open-Session feature is implemented. Actionable requests may notify again after reload. A completed reply does not prove an entire long-running task is finished.
 
 This repository does not redistribute DSH's application icon. The plugin attempts to read it from the user's own installation. Logic tests do not establish native Windows visual/audio behavior.

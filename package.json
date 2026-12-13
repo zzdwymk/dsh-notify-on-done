@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-notify-on-done",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Session-named response-completion and user-attention notifications for DeepSeek Harness.",
@@ -10,7 +10,7 @@
   "bugs": { "url": "https://github.com/zzdwymk/dsh-notify-on-done/issues" },
   "engines": { "dsh": "0.3.0-rc.1", "node": ">=22" },
   "scripts": {
-    "test": "node detector.test.mjs && node attention.test.mjs",
+    "test": "node detector.test.mjs && node attention.test.mjs && node transport.test.mjs",
     "check": "node --check index.js && node --check detector.js && node --check client.js"
   },
   "exports": {

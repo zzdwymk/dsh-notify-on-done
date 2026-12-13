@@ -1,95 +1,91 @@
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { CompletionDetector } from './detector.js';
+import { CompletionDetector, recoverCompletedResponse } from './detector.js';
 
 export const inject = ['webServer'];
 export const STREAM_PATH = '/local-notify-on-done/events';
 export const ICON_PATH = '/local-notify-on-done/icon.png';
+export const TEST_PATH = '/local-notify-on-done/test';
 
-/** Host owns the decision; the desktop renderer owns native notification identity. */
+/** Bounded reconnect buffer, independent of HTTP streams and notification permissions. */
 export function apply(ctx, config = {}) {
   const detector = new CompletionDetector();
-  const subscribers = new Set();
-  const encoder = new TextEncoder();
+  const generation = randomUUID();
+  const records = [];
+  let active = true;
+  let cursor = 0;
   const settings = {
     systemToast: config.systemToast !== false,
     sound: config.sound !== false,
     inAppToast: config.inAppToast !== false,
     attention: config.attention !== false,
   };
-  const send = (record) => {
-    const bytes = encoder.encode(JSON.stringify(record) + '\n');
-    for (const subscriber of subscribers) subscriber.push(bytes);
+  const enqueue = notice => {
+    records.push({ ...notice, ...settings, deliveryCursor: ++cursor, queuedAt: Date.now() });
+    if (records.length > 128) records.shift();
   };
 
-  // A resource route works through both the authenticated Web carrier and
-  // Desktop's dsh-app protocol proxy. Never publish/replay historical turns.
+  // Finite JSON responses: no endless resource, gzip flushing or custom-scheme
+  // stream lifetime dependency. First connection establishes a baseline only.
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: STREAM_PATH, auth: 'required',
     resource: async (request, peer) => {
       if (peer?.principal?.kind !== 'owner') return new Response(null, { status: 403 });
-      let cleanup = () => {};
-      const body = new ReadableStream({
-        start(controller) {
-          let closed = false;
-          const close = () => {
-            if (closed) return;
-            closed = true;
-            clearInterval(heartbeat);
-            subscribers.delete(subscriber);
-            request.signal.removeEventListener('abort', close);
-            try { controller.close(); } catch { /* already cancelled */ }
-          };
-          const subscriber = {
-            push(bytes) {
-              if (closed) return;
-              if (controller.desiredSize < -16) { close(); return; }
-              try { controller.enqueue(bytes); } catch { close(); }
-            },
-            close,
-          };
-          const heartbeat = setInterval(() => subscriber.push(encoder.encode('\n')), 20000);
-          cleanup = close;
-          subscribers.add(subscriber);
-          subscriber.push(encoder.encode(JSON.stringify({ type: 'ready', settings }) + '\n'));
-          request.signal.addEventListener('abort', close, { once: true });
-          if (request.signal.aborted) close();
-        },
-        cancel() { cleanup(); },
+      const url = new URL(request.url);
+      const requested = Number(url.searchParams.get('cursor'));
+      const sameGeneration = url.searchParams.get('generation') === generation;
+      const validCursor = url.searchParams.has('cursor') && Number.isSafeInteger(requested) && requested >= 0 && requested <= cursor;
+      const baseline = !sameGeneration || !validCursor;
+      const notices = baseline ? [] : records.filter(record => record.deliveryCursor > requested && Date.now() - record.queuedAt <= 120000);
+      return Response.json({ type: 'batch', generation, cursor, settings, notices }, {
+        headers: { 'Cache-Control': 'no-store, no-transform', 'X-Content-Type-Options': 'nosniff' },
       });
-      return new Response(body, { headers: {
-        'Content-Type': 'application/x-ndjson; charset=utf-8',
-        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      } });
     },
-  }), 'completion notifier: authenticated live feed');
+  }), 'completion notifier: finite authenticated reconnect feed');
+
+  // Pure presentation test: no Session is created, no model runs and no
+  // approval or task state changes. The displayed text explicitly says test.
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact', path: TEST_PATH, auth: 'required',
+    handler: (req, res, peer) => {
+      if (peer?.principal?.kind !== 'owner') { res.writeHead(403); res.end(); return; }
+      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
+      enqueue({ type: 'test', sessionId: 'notification-self-test', seq: randomUUID() });
+      res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end();
+    },
+  }), 'completion notifier: user-triggered end-to-end self-test');
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: ICON_PATH, auth: 'required',
     resource: async (_request, peer) => {
       if (peer?.principal?.kind !== 'owner') return new Response(null, { status: 403 });
-      // Use the installed app's unchanged artwork, not a PowerShell/system icon.
       const executable = process.env.DSH_DESKTOP_NODE_EXECUTABLE || process.execPath;
       try {
         const bytes = await readFile(join(dirname(executable), 'resources', 'icon.png'));
-        return new Response(bytes, { headers: {
-          'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600',
-        } });
+        return new Response(bytes, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' } });
       } catch { return new Response(null, { status: 404 }); }
     },
   }), 'completion notifier: installed DSH icon');
 
+  const publishCompletion = (session, completion) => {
+    if (!active || !completion) return;
+    let sessionTitle = '';
+    try { sessionTitle = ctx.get?.('sessionTitle')?.get(session)?.title || ''; }
+    catch { /* Title lookup must never discard a completed response. */ }
+    enqueue({ ...completion, type: 'completion', sessionTitle });
+  };
   ctx.on('session/event', (session, event) => {
+    const previousEnd = detector.observedEnds.get(session.id);
+    if (event.type === 'turn/end' && previousEnd !== undefined && event.seq <= previousEnd) return;
     const completion = detector.observe(session, event);
-    if (!completion) return;
-    const sessionTitle = ctx.get?.('sessionTitle')?.get(session)?.title || '';
-    send({ ...completion, type: 'completion',
-      sessionTitle, ...settings,
-    });
+    if (completion) publishCompletion(session, completion);
+    else if (event.type === 'turn/end' && event.data.reason.kind === 'completed') {
+      // Reload may occur after assistant/message committed but before turn/end.
+      // Recover from the exact bounded log prefix instead of silently dropping it.
+      recoverCompletedResponse(session, event).then(result => publishCompletion(session, result)).catch(error => console.warn('[notify-on-done] Completion recovery failed', error));
+    }
   });
   ctx.on('session/disposed', session => detector.remove(session.id));
-  ctx.effect(() => () => {
-    for (const subscriber of subscribers) subscriber.close();
-    detector.clear();
-  }, 'completion notifier: dispose streams and derived state');
+  ctx.effect(() => () => { active = false; records.length = 0; detector.clear(); }, 'completion notifier: dispose derived state');
 }
