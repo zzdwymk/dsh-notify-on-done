@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Completion notifier",
+    "description": "Names the exact Session in native DSH notifications and in-app notices. Distinguishes completed responses from waiting for authorization, an answer or plan confirmation. Observes only genuinely actionable cards; does not notify from historical reviews or repeat the same request. Withdraws attention notices when the request is no longer actionable or effective. Never answers for you or changes approval policy. Completion notices exclude cancellation, errors, output limits, interrupted replies, tool-only endings, empty turns, subagents and Sessions still awaiting your action. Keep the desktop window open (background or minimized is fine). System notices use the installed DSH icon and depend on OS settings. A response ending does not prove task completion. Config systemToast, inAppToast, sound and attention can each be false. No historical completion replay or extra model requests.",
+    "detail": "docs/DETAIL.md"
+  }
+}

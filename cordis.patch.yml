@@ -1,0 +1,7 @@
+- insert:
+    - id: dsh-notify-on-done
+      name: '@local/dsh-notify-on-done'
+      config:
+        systemToast: true
+        inAppToast: true
+        sound: true

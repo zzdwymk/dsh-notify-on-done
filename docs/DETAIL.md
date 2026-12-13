@@ -1,0 +1,1 @@
+![Completion notifier](preview.svg)
