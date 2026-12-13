@@ -5,6 +5,9 @@
   "type": "module",
   "description": "Session-named response-completion and user-attention notifications for DeepSeek Harness.",
   "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/zzdwymk/dsh-notify-on-done.git" },
+  "homepage": "https://github.com/zzdwymk/dsh-notify-on-done#readme",
+  "bugs": { "url": "https://github.com/zzdwymk/dsh-notify-on-done/issues" },
   "engines": { "dsh": "0.3.0-rc.1", "node": ">=22" },
   "scripts": {
     "test": "node detector.test.mjs && node attention.test.mjs",

@@ -35,6 +35,12 @@ DeepSeek Harness 的本地插件：在**回复正常结束**或**等待用户操
 3. 启用 **完成提示 / Completion notifier**。
 4. 保持 DSH 桌面窗口打开；后台或最小化均可。
 
+克隆命令：
+
+```bash
+git clone https://github.com/zzdwymk/dsh-notify-on-done.git
+```
+
 本仓库是 DSH bundle，不能作为独立网站或 Node.js 程序运行。安装后保留目录；本地目录安装可能链接到源文件。
 
 `package.json` 中的 `private: true` 仅用于防止误发布到 npm，不妨碍 GitHub 分享或本地 bundle 安装。
