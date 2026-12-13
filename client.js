@@ -10,13 +10,15 @@ window.__ModuleLoader__.load({
       en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable', nativeShown: 'System notification shown' },
       zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用', nativeShown: '系统通知已显示' },
     };
+    Object.assign(DICTS.en, { nativeSubmitted: 'Windows notification submitted', soundSubmitted: 'Notification sound requested' });
+    Object.assign(DICTS.zh, { nativeSubmitted: 'Windows 通知已提交', soundSubmitted: '已请求播放提示音' });
     const listeners = new Set();
     const seen = new Set();
     const sessionNames = new Map();
+    const nativeClientId = crypto.randomUUID();
     const healthListeners = new Set();
     let health = { connection: 'connecting', native: 'unknown' };
     const setHealth = next => { health = { ...health, ...next }; for (const listener of healthListeners) listener(health); };
-    let requestTest = () => {};
 
     // BEGIN pure attention observer
     /** Read only actual answerable carriers; historical review cards are not requests. */
@@ -228,11 +230,11 @@ window.__ModuleLoader__.load({
       ));
     }
 
-    function TestButton({ t }) {
+    function TestButton({ t, requestTest }) {
       const [state, update] = React.useState(health);
       React.useEffect(() => { healthListeners.add(update); update(health); return () => healthListeners.delete(update); }, []);
-      const label = t('testButton') + ' v1.0.1 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : state.native === 'shown' ? ' · ' + t('nativeShown') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
-      const detail = state.lastTitle ? label + ' · ' + state.lastTitle : label;
+      const label = t('testButton') + ' v1.0.2 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : state.native === 'shown' ? ' · ' + t('nativeShown') : state.native === 'submitted' ? ' · ' + t('nativeSubmitted') : '') + (state.sound === 'submitted' ? ' · ' + t('soundSubmitted') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
+      const detail = (state.lastTitle ? label + ' · ' + state.lastTitle : label) + (state.error ? ' · ' + state.error : '');
       return h(React.Fragment, null, h('style', null, CSS), h('button', {
         type: 'button', className: 'dsh-nod-test', title: detail, 'aria-label': detail, disabled: state.connection !== 'connected',
         onClick: () => requestTest(),
@@ -243,6 +245,9 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'uiSession'],
       apply(ctx) {
+        // Each activation owns its callback; an old activation's teardown
+        // must not overwrite the test handler of a newly loaded activation.
+        let requestTest = () => {};
         // Register the bundle's dictionaries so the toast follows the active app language.
         if (ctx.locale && typeof ctx.locale.register === 'function') {
           ctx.effect(() => ctx.locale.register(NS, DICTS), 'notify-on-done: locale');
@@ -252,6 +257,7 @@ window.__ModuleLoader__.load({
         }, NotifyOverlay));
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: 'dsh-notify-on-done-test', order: 60, locale: NS,
+          inject: () => ({ requestTest: () => requestTest() }),
         }, TestButton));
 
         ctx.effect(() => {
@@ -263,6 +269,17 @@ window.__ModuleLoader__.load({
           let settings = { systemToast: true, inAppToast: true, sound: true, attention: true };
           let stopAttention = () => {};
           let watchingAttention = false;
+          const activeAttention = new Set();
+          const nativeRequests = new Map();
+          const nativeAttention = async notice => {
+            const response = await fetch('/local-notify-on-done/native', {
+              method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: JSON.stringify({ ...notice, notificationId: noticeId(notice) + ':' + nativeClientId }),
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+            });
+            if (!response.ok) throw new Error('Windows attention bridge failed: ' + response.status);
+            return response.json();
+          };
           const deliver = (completion) => {
             if (completion.type === 'ready') {
               settings = { ...settings, ...completion.settings };
@@ -276,19 +293,34 @@ window.__ModuleLoader__.load({
             }
             if (!['completion', 'attention', 'test'].includes(completion.type)) return;
             if (completion.type === 'attention' && !settings.attention) return;
+            completion = { ...completion, sessionTitle: completion.type === 'test' ? tr('title') : completion.sessionTitle || sessionNames.get(completion.sessionId) || completion.sessionId };
+            const key = noticeId(completion);
+            if (completion.type === 'attention' && !completion.nativeChecked) {
+              if (!nativeRequests.has(key)) {
+                const pending = nativeAttention(completion).catch(() => ({ nativeSubmitted: false, soundSubmitted: false })).then(result => {
+                  if (controller.signal.aborted || !activeAttention.has(key)) return;
+                  deliver({ ...completion, ...result, nativeChecked: true,
+                    systemToast: completion.systemToast && !result.nativeSubmitted,
+                    sound: completion.sound && !result.soundSubmitted });
+                }).finally(() => nativeRequests.delete(key));
+                nativeRequests.set(key, pending);
+              }
+              return;
+            }
             // A timed question can outlive a model turn; never label that
             // Session completed while it still has a genuinely answerable request.
             if (completion.type === 'completion') {
               try { if (isActionable(ctx.uiSession.pendingInteractions.getSnapshot().get(completion.sessionId))) return; }
               catch (error) { console.warn('[notify-on-done] Pending-state check failed', error); }
             }
-            completion = { ...completion, sessionTitle: completion.type === 'test' ? tr('title') : completion.sessionTitle || sessionNames.get(completion.sessionId) || completion.sessionId };
             setHealth({ lastTitle: completion.sessionTitle });
-            const key = noticeId(completion);
             if (seen.has(key)) return;
             seen.add(key);
             if (seen.size > 512) seen.delete(seen.values().next().value);
             let nativeUnavailable = false;
+            if (completion.nativeSubmitted) setHealth({ native: 'submitted' });
+            if (completion.soundSubmitted) setHealth({ sound: 'submitted' });
+            if (completion.error) setHealth({ error: completion.error });
             if (completion.systemToast) {
               try {
                 if (typeof Notification === 'undefined' || Notification.permission !== 'granted') throw new Error('Notification permission unavailable');
@@ -325,9 +357,13 @@ window.__ModuleLoader__.load({
           const startAttention = () => {
             watchingAttention = true;
             stopAttention = watchAttention(ctx.uiSession.pendingInteractions,
-              notice => deliver({ ...notice, ...settings }),
+              notice => { activeAttention.add(noticeId(notice)); deliver({ ...notice, ...settings }); },
               requestKey => {
                 const id = 'attention:' + requestKey;
+                activeAttention.delete(id);
+                fetch('/local-notify-on-done/native', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                  body: JSON.stringify({ action: 'clear', kind: 'question', sessionId: 'withdraw', notificationId: id + ':' + nativeClientId }),
+                }).catch(() => {});
                 const notification = noticesById.get(id);
                 notification?.close();
                 noticesById.delete(id);

@@ -104,6 +104,18 @@ assert.equal((await poll(batch.cursor)).notices[0].type, 'test', 'user self-test
 routes.get(TEST_PATH).handler({ method: 'POST' }, testRes, { principal: { kind: 'owner' } });
 const tests = (await poll(batch.cursor)).notices;
 assert.notEqual(tests[0].seq, tests[1].seq, 'test identities remain unique across cursor resets');
+let releaseQuestion;
+const pendingQuestion = new Promise(resolve => { releaseQuestion = resolve; });
+const questionAnswer = events.get('user-questions/request')({ agent: { id: 'waiting-for-user' } }, () => pendingQuestion);
+const waitingSession = { ...session(), id: 'waiting-for-user' };
+const beforeQuestion = (await poll(batch.cursor)).cursor;
+events.get('session/event')(waitingSession, start());
+events.get('session/event')(waitingSession, assistant([text('needs confirmation')]));
+events.get('session/event')(waitingSession, storedEnd);
+assert.equal((await poll(beforeQuestion)).notices.length, 0, 'Host blocks completed notices while a real user request is pending');
+const answer = { answers: [{ id: 'q', selected: ['yes'] }] };
+releaseQuestion(answer);
+assert.equal(await questionAnswer, answer, 'observer forwards the exact answer without making a decision');
 const reloadSession = { ...recoveredSession, id: 'reloaded-session' };
 const beforeReload = await poll(batch.cursor);
 events.get('session/event')(reloadSession, storedEnd);
