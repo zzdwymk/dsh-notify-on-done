@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-notify-on-done",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "description": "Session-named response-completion and user-attention notifications for DeepSeek Harness.",

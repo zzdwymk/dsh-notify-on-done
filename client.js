@@ -187,6 +187,7 @@ window.__ModuleLoader__.load({
           const tr = typeof t === 'function' ? t : key => DICTS.en[key];
           const item = {
             id: noticeId(completion),
+            sessionId: completion.sessionId,
             title: completion.sessionTitle || summary?.displayTitle || completion.sessionId,
             body: noticeText(completion, tr),
             attention: completion.type === 'attention',
@@ -246,7 +247,7 @@ window.__ModuleLoader__.load({
     function TestButton({ t, requestTest }) {
       const [state, update] = React.useState(health);
       React.useEffect(() => { healthListeners.add(update); update(health); return () => healthListeners.delete(update); }, []);
-      const label = t('testButton') + ' v1.0.4 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
+      const label = t('testButton') + ' v1.0.5 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
       const detail = (state.lastTitle ? label + ' · ' + state.lastTitle : label) + (state.error ? ' · ' + state.error : '');
       return h(React.Fragment, null, h('style', null, CSS), h('button', {
         type: 'button', className: 'dsh-nod-test', title: detail, 'aria-label': detail, disabled: state.connection !== 'connected',

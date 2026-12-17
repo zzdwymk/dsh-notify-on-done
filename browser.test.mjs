@@ -16,7 +16,8 @@ assert.ok(client.includes('if (settings.sound) chime();'), 'the test gesture sta
 assert.ok(client.includes('function chime()'), 'Client owns the independent chime');
 assert.ok(client.includes('ctx.uiWorkspace.openSession(sessionId)'), 'clicking a notice opens its owning Session');
 assert.ok(client.includes("'aria-label': t('openSession') + ': ' + item.title"), 'Session navigation has an accessible label');
-assert.equal(manifest.version, '1.0.4');
+assert.ok(client.includes('sessionId: completion.sessionId'), 'each in-app toast retains the Session ID used by its open action');
+assert.equal(manifest.version, '1.0.5');
 assert.equal(manifest.engines.dsh, '^0.3.0-rc.3');
 assert.ok(!manifest.scripts['test:windows'], 'no Windows script test may spawn PowerShell');
 assert.ok(!manifest.files.some(file => /notify\.ps1|windows-notifier|native-attention/.test(file)), 'distribution contains no PowerShell bridge');
