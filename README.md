@@ -24,7 +24,7 @@ DeepSeek Harness 的本地插件：在**回复正常结束**或**等待用户操
 
 ## 兼容版本
 
-- 插件版本 **1.0.3** 声明 `engines.dsh: ^0.3.0-rc.3`。
+- 插件版本 **1.0.4** 声明 `engines.dsh: ^0.3.0-rc.3`。
 - 开发测试：Node.js 22 或更高版本，无需安装 npm 依赖。
 - Windows、macOS、Linux 上的通知显示和声音均未完成操作系统端到端验证；实际行为受浏览器和操作系统影响。
 
@@ -43,7 +43,7 @@ git clone https://github.com/zzdwymk/dsh-notify-on-done.git
 
 本仓库是 DSH bundle，不能作为独立网站或 Node.js 程序运行。安装后保留目录；本地目录安装可能链接到源文件。
 
-更新现有安装时，先更新仓库文件。为避免宿主和界面脚本版本不一致，建议在后台任务结束后完整退出 DSH，再重新打开；仅关闭窗口可能只是最小化到托盘。悬停侧栏底部铃铛，确认显示 `v1.0.3`。开发时不要仅凭“插件已启用”或 slot 已注册判断界面已加载最新代码。
+更新现有安装时，先更新仓库文件。为避免宿主和界面脚本版本不一致，建议在后台任务结束后完整退出 DSH，再重新打开；仅关闭窗口可能只是最小化到托盘。悬停侧栏底部铃铛，确认显示 `v1.0.4`。开发时不要仅凭“插件已启用”或 slot 已注册判断界面已加载最新代码。
 
 `package.json` 中的 `private: true` 仅用于防止误发布到 npm，不妨碍 GitHub 分享或本地 bundle 安装。
 
@@ -87,7 +87,7 @@ attention: true
 - 浏览器/操作系统的通知权限、勿扰设置、横幅和通知中心留存影响通知是否显示及显示多久；插件不会更改这些安全设置。
 - 完成通知不会在 15 秒后由插件主动关闭；实际显示和留存由浏览器与操作系统决定。待操作提示在请求失效时仍会撤下。
 - 通知 API 的 `onshow` 回调不表示人已看见横幅。通知成功调用也不证明横幅可见或声音可闻。
-- 目前不支持点击通知直接跳转会话。
+- 点击应用内提示卡片主体会打开对应会话；右侧关闭按钮只关闭提示。
 - 通知标题会出现在系统通知中心，可能被屏幕旁的人看到。
 
 ## 开发与测试
@@ -122,11 +122,11 @@ npm test
 
 A third-party DeepSeek Harness bundle that names the exact Session in browser notifications and in-app notices. It distinguishes clean completed replies from waiting for authorization, an answer or plan confirmation. It never answers or approves on your behalf.
 
-Version **1.0.3** declares `engines.dsh: ^0.3.0-rc.3`. Download/clone this repository, install its root directory through **Plugins → Add plugin**, enable **Completion notifier**, and keep the client window open. Minimized/background polling is best-effort renderer scheduling and is not guaranteed; a closed window cannot receive notices. Browser and OS settings control notification display. OS notification display and audio have not been fully verified.
+Version **1.0.4** declares `engines.dsh: ^0.3.0-rc.3`. Download/clone this repository, install its root directory through **Plugins → Add plugin**, enable **Completion notifier**, and keep the client window open. Click an in-app notice to open its Session; the close button only dismisses the notice. Minimized/background polling is best-effort renderer scheduling and is not guaranteed; a closed window cannot receive notices. Browser and OS settings control notification display. OS notification display and audio have not been fully verified.
 
 Configuration: `systemToast`, `inAppToast`, `sound`, `attention` (all default to `true`). Development checks require Node.js 22+ and no dependencies: `npm run check` and `npm test`. `browser.test.mjs` replaces the former `windows-notifier.test.mjs`; there is no native Windows smoke command.
 
-Only clean completed tool-free text replies notify as completed. Cancelled, failed, truncated, empty and subagent turns are excluded. Attention notices require genuinely actionable DSH cards, not prose that merely asks a question. The Host queues a finite number of authenticated notices; the client polls every second, retries, and recovers recent unread notifications by cursor. The in-memory buffer holds up to 128 notices for two minutes; long disconnects, Host reloads or overflow can still miss notifications. The sidebar bell test uses a user gesture to prime WebAudio and requests Notification permission only when it is still at the default state. No cross-window deduplication or click-to-open-Session feature is implemented. Actionable requests may notify again after reload. A completed reply does not prove an entire long-running task is finished.
+Only clean completed tool-free text replies notify as completed. Cancelled, failed, truncated, empty and subagent turns are excluded. Attention notices require genuinely actionable DSH cards, not prose that merely asks a question. The Host queues a finite number of authenticated notices; the client polls every second, retries, and recovers recent unread notifications by cursor. The in-memory buffer holds up to 128 notices for two minutes; long disconnects, Host reloads or overflow can still miss notifications. The sidebar bell test uses a user gesture to prime WebAudio and requests Notification permission only when it is still at the default state. Clicking an in-app notice opens its Session; the separate close button dismisses it. No cross-window deduplication is implemented. Actionable requests may notify again after reload. A completed reply does not prove an entire long-running task is finished.
 
 This repository does not redistribute DSH's application icon. The plugin attempts to read it from the user's own installation. Logic tests do not establish browser or operating-system notification visibility or audio behavior.
 

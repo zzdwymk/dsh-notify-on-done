@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
     /** Locale namespace for this bundle's visible text. */
     const NS = 'dsh-notify-on-done';
     const DICTS = {
-      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable' },
-      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用' },
+      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', openSession: 'Open session', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable' },
+      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', openSession: '打开会话', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用' },
     };
     const listeners = new Set();
     const seen = new Set();
@@ -100,6 +100,8 @@ window.__ModuleLoader__.load({
       '.dsh-nod-dot{flex:0 0 auto;width:9px;height:9px;margin-top:6px;border-radius:50%;background:var(--dsw-alias-state-success-primary);box-shadow:0 0 0 5px color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,transparent),0 0 14px color-mix(in srgb,var(--dsw-alias-state-success-primary) 25%,transparent);}',
       '.dsh-nod-dot-attention{background:var(--dsw-alias-state-warn-primary);box-shadow:0 0 0 5px color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent),0 0 14px color-mix(in srgb,var(--dsw-alias-state-warn-primary) 25%,transparent);}',
       '.dsh-nod-body{min-width:0;flex:1 1 auto;align-self:center;}',
+      '.dsh-nod-open{min-width:0;flex:1 1 auto;display:flex;align-items:flex-start;gap:14px;padding:0;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;border-radius:10px;}',
+      '.dsh-nod-open:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:5px;}',
       '.dsh-nod-title{font-size:13px;font-weight:600;letter-spacing:.01em;margin:0 0 4px;color:var(--dsw-alias-label-primary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}',
       '.dsh-nod-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;}',
       '.dsh-nod-close{flex:0 0 auto;display:grid;place-items:center;width:28px;height:28px;margin:-4px -4px 0 0;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font-size:18px;line-height:1;padding:0;border-radius:50%;transition:background .15s,color .15s;}',
@@ -155,6 +157,7 @@ window.__ModuleLoader__.load({
 
       const useSessions = props.useSessions;
       const t = props.t;
+      const openSession = props.openSession;
 
       const [toasts, setToasts] = useState([]);
       const timers = useRef(new Map());
@@ -220,10 +223,17 @@ window.__ModuleLoader__.load({
       if (toasts.length === 0) return null;
       return h(React.Fragment, null, h('style', null, CSS), h('div', { className: 'dsh-nod-stack', role: 'status', 'aria-live': 'polite' },
         toasts.map((item) => h('div', { key: item.id, className: 'dsh-nod-toast' },
-          h('span', { className: 'dsh-nod-dot' + (item.attention ? ' dsh-nod-dot-attention' : ''), 'aria-hidden': true }),
-          h('div', { className: 'dsh-nod-body' },
-            h('p', { className: 'dsh-nod-title' }, item.title),
-            h('p', { className: 'dsh-nod-text' }, item.body),
+          h('button', {
+            type: 'button', className: 'dsh-nod-open',
+            'aria-label': t('openSession') + ': ' + item.title,
+            title: t('openSession'),
+            onClick: () => openSession(item.sessionId),
+          },
+            h('span', { className: 'dsh-nod-dot' + (item.attention ? ' dsh-nod-dot-attention' : ''), 'aria-hidden': true }),
+            h('span', { className: 'dsh-nod-body' },
+              h('span', { className: 'dsh-nod-title' }, item.title),
+              h('span', { className: 'dsh-nod-text' }, item.body),
+            ),
           ),
           h('button', {
             type: 'button', className: 'dsh-nod-close', 'aria-label': item.close,
@@ -236,7 +246,7 @@ window.__ModuleLoader__.load({
     function TestButton({ t, requestTest }) {
       const [state, update] = React.useState(health);
       React.useEffect(() => { healthListeners.add(update); update(health); return () => healthListeners.delete(update); }, []);
-      const label = t('testButton') + ' v1.0.3 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
+      const label = t('testButton') + ' v1.0.4 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
       const detail = (state.lastTitle ? label + ' · ' + state.lastTitle : label) + (state.error ? ' · ' + state.error : '');
       return h(React.Fragment, null, h('style', null, CSS), h('button', {
         type: 'button', className: 'dsh-nod-test', title: detail, 'aria-label': detail, disabled: state.connection !== 'connected',
@@ -246,7 +256,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'uiSession'],
+      inject: ['slots', 'locale', 'uiSession', 'uiWorkspace'],
       apply(ctx) {
         // Each activation owns its callback; an old activation's teardown
         // must not overwrite the test handler of a newly loaded activation.
@@ -257,6 +267,7 @@ window.__ModuleLoader__.load({
         }
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'dsh-notify-on-done', order: 60, locale: NS,
+          inject: () => ({ openSession: sessionId => ctx.uiWorkspace.openSession(sessionId) }),
         }, NotifyOverlay));
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: 'dsh-notify-on-done-test', order: 60, locale: NS,
