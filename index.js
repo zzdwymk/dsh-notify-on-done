@@ -2,14 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { CompletionDetector, recoverCompletedResponse } from './detector.js';
-import { createWindowsNotifier } from './windows-notifier.js';
-import { NativeAttention } from './native-attention.js';
 
 export const inject = ['webServer'];
 export const STREAM_PATH = '/local-notify-on-done/events';
 export const ICON_PATH = '/local-notify-on-done/icon.png';
 export const TEST_PATH = '/local-notify-on-done/test';
-export const NATIVE_PATH = '/local-notify-on-done/native';
 
 /** Bounded reconnect buffer, independent of HTTP streams and notification permissions. */
 export function apply(ctx, config = {}) {
@@ -18,8 +15,6 @@ export function apply(ctx, config = {}) {
   const records = [];
   let active = true;
   let cursor = 0;
-  const windows = createWindowsNotifier(ctx);
-  const nativeAttention = new NativeAttention(windows);
   const pendingHostRequests = new Map();
   const observeRequest = async (request, next) => {
     const id = request.agent?.id;
@@ -41,19 +36,11 @@ export function apply(ctx, config = {}) {
     attention: config.attention !== false,
   };
   const enqueue = notice => {
-    const commit = result => {
-      if (!active) return;
-      records.push({ ...notice, ...settings, ...result,
-        systemToast: settings.systemToast && !result.nativeSubmitted,
-        sound: settings.sound && !result.soundSubmitted,
-        deliveryCursor: ++cursor, queuedAt: Date.now() });
-      if (records.length > 128) records.shift();
-    };
-    const waitingForUser = notice.type === 'completion' && (pendingHostRequests.has(notice.sessionId) || nativeAttention.hasSession(notice.sessionId));
+    if (!active) return;
+    const waitingForUser = notice.type === 'completion' && pendingHostRequests.has(notice.sessionId);
     if (waitingForUser) return;
-    if (windows && (settings.systemToast || settings.sound)) {
-      windows.show(notice, settings).then(commit).catch(() => commit({ nativeSubmitted: false, soundSubmitted: false }));
-    } else commit({ nativeSubmitted: false, soundSubmitted: false });
+    records.push({ ...notice, ...settings, deliveryCursor: ++cursor, queuedAt: Date.now() });
+    if (records.length > 128) records.shift();
   };
 
   // Finite JSON responses: no endless resource, gzip flushing or custom-scheme
@@ -87,27 +74,6 @@ export function apply(ctx, config = {}) {
   }), 'completion notifier: user-triggered end-to-end self-test');
 
   ctx.effect(() => ctx.webServer.register({
-    kind: 'exact', path: NATIVE_PATH, auth: 'required',
-    handler: async (req, res, peer) => {
-      if (peer?.principal?.kind !== 'owner') { res.writeHead(403); res.end(); return; }
-      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
-      try {
-        let body = '';
-        for await (const chunk of req) { body += chunk; if (body.length > 4096) throw new Error('Oversized notice'); }
-        const notice = JSON.parse(body);
-        if (!['approval', 'question', 'plan-review'].includes(notice.kind) || typeof notice.notificationId !== 'string' || notice.notificationId.length > 1000 || typeof notice.sessionId !== 'string') throw new Error('Invalid attention notice');
-        let result = { nativeSubmitted: false, soundSubmitted: false };
-        if (notice.action === 'clear') {
-          await nativeAttention.clear(notice.notificationId);
-        } else if (settings.attention) {
-          result = await nativeAttention.show(notice, settings);
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(result));
-      } catch { res.writeHead(400); res.end(); }
-    },
-  }), 'completion notifier: native user-attention presentation');
-
-  ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: ICON_PATH, auth: 'required',
     resource: async (_request, peer) => {
       if (peer?.principal?.kind !== 'owner') return new Response(null, { status: 403 });
@@ -138,6 +104,5 @@ export function apply(ctx, config = {}) {
     }
   });
   ctx.on('session/disposed', session => detector.remove(session.id));
-  ctx.effect(() => () => { active = false; records.length = 0; detector.clear(); nativeAttention.dispose(); pendingHostRequests.clear(); }, 'completion notifier: dispose derived state');
-  if (windows) ctx.effect(() => () => windows.dispose(), 'completion notifier: native Windows subprocess ownership');
+  ctx.effect(() => () => { active = false; records.length = 0; detector.clear(); pendingHostRequests.clear(); }, 'completion notifier: dispose derived state');
 }

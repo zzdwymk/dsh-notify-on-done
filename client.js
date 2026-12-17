@@ -7,15 +7,12 @@ window.__ModuleLoader__.load({
     /** Locale namespace for this bundle's visible text. */
     const NS = 'dsh-notify-on-done';
     const DICTS = {
-      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable', nativeShown: 'System notification shown' },
-      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用', nativeShown: '系统通知已显示' },
+      en: { title: 'DeepSeek Harness', body: 'Response complete', approval: 'Waiting for your authorization', question: 'Waiting for your answer', 'plan-review': 'Waiting for your plan confirmation', close: 'Dismiss notification', unavailable: 'System notification unavailable', test: 'Notification self-test (not task completion)', testButton: 'Test notifications', connecting: 'Connecting', connected: 'Connected', disconnected: 'Connection failed; retrying', attentionFailed: 'User-attention observer unavailable' },
+      zh: { title: 'DeepSeek Harness', body: '回答已完成', approval: '等待你授权', question: '等待你回答', 'plan-review': '等待你确认计划', close: '关闭提示', unavailable: '系统通知不可用', test: '通知测试（非任务完成）', testButton: '测试通知', connecting: '连接中', connected: '连接正常', disconnected: '连接失败，正在重试', attentionFailed: '待确认提醒观察器不可用' },
     };
-    Object.assign(DICTS.en, { nativeSubmitted: 'Windows notification submitted', soundSubmitted: 'Notification sound requested' });
-    Object.assign(DICTS.zh, { nativeSubmitted: 'Windows 通知已提交', soundSubmitted: '已请求播放提示音' });
     const listeners = new Set();
     const seen = new Set();
     const sessionNames = new Map();
-    const nativeClientId = crypto.randomUUID();
     const healthListeners = new Set();
     let health = { connection: 'connecting', native: 'unknown' };
     const setHealth = next => { health = { ...health, ...next }; for (const listener of healthListeners) listener(health); };
@@ -188,7 +185,6 @@ window.__ModuleLoader__.load({
           };
           if (completion.updateOnly) {
             setToasts(cur => cur.map(current => current.id === item.id ? { ...current, body: item.body } : current));
-            if (completion.sound && completion.nativeUnavailable) chime();
             return;
           }
           // Schedule before updating state so even newly evicted items can be cleaned up.
@@ -202,7 +198,6 @@ window.__ModuleLoader__.load({
             });
             return merged.slice(-MAX_TOASTS);
           });
-          if (completion.sound && (!completion.systemToast || completion.nativeUnavailable)) chime();
         };
         listeners.add(receive);
         return () => listeners.delete(receive);
@@ -233,7 +228,7 @@ window.__ModuleLoader__.load({
     function TestButton({ t, requestTest }) {
       const [state, update] = React.useState(health);
       React.useEffect(() => { healthListeners.add(update); update(health); return () => healthListeners.delete(update); }, []);
-      const label = t('testButton') + ' v1.0.2 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : state.native === 'shown' ? ' · ' + t('nativeShown') : state.native === 'submitted' ? ' · ' + t('nativeSubmitted') : '') + (state.sound === 'submitted' ? ' · ' + t('soundSubmitted') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
+      const label = t('testButton') + ' v1.0.3 · ' + t(state.connection) + (state.native === 'failed' ? ' · ' + t('unavailable') : '') + (state.attention === 'failed' ? ' · ' + t('attentionFailed') : '');
       const detail = (state.lastTitle ? label + ' · ' + state.lastTitle : label) + (state.error ? ' · ' + state.error : '');
       return h(React.Fragment, null, h('style', null, CSS), h('button', {
         type: 'button', className: 'dsh-nod-test', title: detail, 'aria-label': detail, disabled: state.connection !== 'connected',
@@ -264,22 +259,10 @@ window.__ModuleLoader__.load({
           const controller = new AbortController();
           const notifications = new Set();
           const noticesById = new Map();
-          const nativeTimers = new Set();
           const tr = ctx.locale.bind(NS);
           let settings = { systemToast: true, inAppToast: true, sound: true, attention: true };
           let stopAttention = () => {};
           let watchingAttention = false;
-          const activeAttention = new Set();
-          const nativeRequests = new Map();
-          const nativeAttention = async notice => {
-            const response = await fetch('/local-notify-on-done/native', {
-              method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-              body: JSON.stringify({ ...notice, notificationId: noticeId(notice) + ':' + nativeClientId }),
-              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-            });
-            if (!response.ok) throw new Error('Windows attention bridge failed: ' + response.status);
-            return response.json();
-          };
           const deliver = (completion) => {
             if (completion.type === 'ready') {
               settings = { ...settings, ...completion.settings };
@@ -295,18 +278,6 @@ window.__ModuleLoader__.load({
             if (completion.type === 'attention' && !settings.attention) return;
             completion = { ...completion, sessionTitle: completion.type === 'test' ? tr('title') : completion.sessionTitle || sessionNames.get(completion.sessionId) || completion.sessionId };
             const key = noticeId(completion);
-            if (completion.type === 'attention' && !completion.nativeChecked) {
-              if (!nativeRequests.has(key)) {
-                const pending = nativeAttention(completion).catch(() => ({ nativeSubmitted: false, soundSubmitted: false })).then(result => {
-                  if (controller.signal.aborted || !activeAttention.has(key)) return;
-                  deliver({ ...completion, ...result, nativeChecked: true,
-                    systemToast: completion.systemToast && !result.nativeSubmitted,
-                    sound: completion.sound && !result.soundSubmitted });
-                }).finally(() => nativeRequests.delete(key));
-                nativeRequests.set(key, pending);
-              }
-              return;
-            }
             // A timed question can outlive a model turn; never label that
             // Session completed while it still has a genuinely answerable request.
             if (completion.type === 'completion') {
@@ -318,8 +289,6 @@ window.__ModuleLoader__.load({
             seen.add(key);
             if (seen.size > 512) seen.delete(seen.values().next().value);
             let nativeUnavailable = false;
-            if (completion.nativeSubmitted) setHealth({ native: 'submitted' });
-            if (completion.soundSubmitted) setHealth({ sound: 'submitted' });
             if (completion.error) setHealth({ error: completion.error });
             if (completion.systemToast) {
               try {
@@ -327,12 +296,10 @@ window.__ModuleLoader__.load({
                 const notification = new Notification(tr('title') + ' · ' + noticeText(completion, tr), {
                   body: completion.sessionTitle,
                   icon: new URL('/local-notify-on-done/icon.png', window.location.href).href,
-                  tag: key, silent: !completion.sound,
+                  tag: key, silent: true,
                 });
-                setHealth({ native: 'submitted' });
                 notifications.add(notification);
                 noticesById.set(key, notification);
-                notification.onshow = () => setHealth({ native: 'shown' });
                 notification.onclose = () => { notifications.delete(notification); if (noticesById.get(key) === notification) noticesById.delete(key); };
                 let reportedFailure = false;
                 notification.onerror = () => {
@@ -342,28 +309,31 @@ window.__ModuleLoader__.load({
                   console.warn('[notify-on-done] Native notification failed');
                   for (const listener of listeners) listener({ ...completion, nativeUnavailable: true, updateOnly: true });
                 };
-                const timer = setTimeout(() => {
-                  notification.close(); notifications.delete(notification); noticesById.delete(key); nativeTimers.delete(timer);
-                }, 15000);
-                nativeTimers.add(timer);
               } catch (error) {
                 nativeUnavailable = true;
                 setHealth({ native: 'failed' });
                 console.warn('[notify-on-done] Native notification unavailable', error);
               }
             }
+            if (completion.sound && completion.type !== 'test') chime();
             for (const listener of listeners) listener({ ...completion, nativeUnavailable });
           };
+          const primeSound = () => {
+            try {
+              const Ctor = window.AudioContext || window.webkitAudioContext;
+              if (!Ctor) return;
+              audioCtx = audioCtx || new Ctor();
+              if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+            } catch { /* Audio remains best-effort. */ }
+          };
+          window.addEventListener('pointerdown', primeSound, { capture: true, once: true });
+          window.addEventListener('keydown', primeSound, { capture: true, once: true });
           const startAttention = () => {
             watchingAttention = true;
             stopAttention = watchAttention(ctx.uiSession.pendingInteractions,
-              notice => { activeAttention.add(noticeId(notice)); deliver({ ...notice, ...settings }); },
+              notice => deliver({ ...notice, ...settings }),
               requestKey => {
                 const id = 'attention:' + requestKey;
-                activeAttention.delete(id);
-                fetch('/local-notify-on-done/native', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-                  body: JSON.stringify({ action: 'clear', kind: 'question', sessionId: 'withdraw', notificationId: id + ':' + nativeClientId }),
-                }).catch(() => {});
                 const notification = noticesById.get(id);
                 notification?.close();
                 noticesById.delete(id);
@@ -401,7 +371,15 @@ window.__ModuleLoader__.load({
           })();
           requestTest = async () => {
             if (health.connection !== 'connected') return;
+            if (settings.sound) chime();
             try {
+              if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                const permission = await Notification.requestPermission();
+                if (permission !== 'granted') {
+                  setHealth({ native: 'failed', error: 'System notification permission was not granted' });
+                  return;
+                }
+              }
               const response = await fetch('/local-notify-on-done/test', { method: 'POST', credentials: 'same-origin', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
               if (!response.ok) throw new Error('Test request failed: ' + response.status);
             } catch (error) { setHealth({ connection: 'disconnected' }); console.warn('[notify-on-done] Self-test request failed', error); }
@@ -410,7 +388,8 @@ window.__ModuleLoader__.load({
             requestTest = () => {};
             stopAttention();
             controller.abort();
-            for (const timer of nativeTimers) clearTimeout(timer);
+            window.removeEventListener('pointerdown', primeSound, { capture: true });
+            window.removeEventListener('keydown', primeSound, { capture: true });
             for (const notification of notifications) notification.close();
             if (audioCtx) { await audioCtx.close().catch(() => {}); audioCtx = undefined; }
             await following;
